@@ -1,7 +1,11 @@
 
 from fastapi import APIRouter, UploadFile, File, HTTPException
+
 import cv2
 import numpy as np
+
+from app.services.object_detection import detect_objects
+
 
 router = APIRouter(
     prefix="/api/camera",
@@ -37,12 +41,22 @@ async def receive_frame(file: UploadFile = File(...)):
 
     height, width, channels = image.shape
 
+    try:
+        detection_results = detect_objects(image)
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Object detection failed: {str(error)}"
+        )
+
     return {
         "status": "success",
-        "message": "Camera frame received successfully!",
+        "message": "Frame processed successfully!",
         "image": {
             "width": width,
             "height": height,
             "channels": channels
-        }
+        },
+        "object_detection": detection_results
     }

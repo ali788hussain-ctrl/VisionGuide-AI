@@ -1,4 +1,3 @@
-
 import { useRef, useState, useEffect } from "react";
 
 function Camera() {
@@ -10,8 +9,10 @@ function Camera() {
   const [result, setResult] = useState(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
+  // Start camera
   const startCamera = async () => {
     setError("");
+    setResult(null);
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -28,15 +29,15 @@ function Camera() {
 
       await videoRef.current.play();
       setIsCameraOn(true);
-
     } catch (err) {
       setError(err.message || "Unable to access camera.");
     }
   };
 
+  // Stop camera
   const stopCamera = () => {
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => track.stop());
+      streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
 
@@ -46,11 +47,14 @@ function Camera() {
 
     setIsCameraOn(false);
     setResult(null);
+    setError("");
   };
 
-  // Capture and send frame to FastAPI
+  // Capture frame and send it to YOLO through FastAPI
   const analyzeFrame = async () => {
-    if (!videoRef.current || !isCameraOn) return;
+    if (!videoRef.current || !isCameraOn || isAnalyzing) {
+      return;
+    }
 
     setError("");
     setResult(null);
@@ -59,19 +63,28 @@ function Camera() {
     try {
       const video = videoRef.current;
 
+      if (!video.videoWidth || !video.videoHeight) {
+        throw new Error("Camera frame is not ready. Try again.");
+      }
+
       const canvas = document.createElement("canvas");
       canvas.width = video.videoWidth;
       canvas.height = video.videoHeight;
 
       const context = canvas.getContext("2d");
+
+      if (!context) {
+        throw new Error("Could not capture camera frame.");
+      }
+
       context.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-      const blob = await new Promise(resolve => {
+      const blob = await new Promise((resolve) => {
         canvas.toBlob(resolve, "image/jpeg", 0.85);
       });
 
       if (!blob) {
-        throw new Error("Could not capture camera frame.");
+        throw new Error("Could not create camera image.");
       }
 
       const formData = new FormData();
@@ -86,7 +99,10 @@ function Camera() {
       );
 
       if (!response.ok) {
-        throw new Error(`Backend error: ${response.status}`);
+        const errorData = await response.json().catch(() => null);
+        throw new Error(
+          errorData?.detail || `Backend error: ${response.status}`
+        );
       }
 
       const data = await response.json();
@@ -100,9 +116,10 @@ function Camera() {
     }
   };
 
+  // Release camera when component is removed
   useEffect(() => {
     return () => {
-      streamRef.current?.getTracks().forEach(track => track.stop());
+      streamRef.current?.getTracks().forEach((track) => track.stop());
     };
   }, []);
 
@@ -146,12 +163,41 @@ function Camera() {
         Status: {isCameraOn ? "Camera is ON" : "Camera is OFF"}
       </p>
 
-      {error && <p className="camera-error">{error}</p>}
+      {error && (
+        <p className="camera-error">
+          {error}
+        </p>
+      )}
 
-      {result && (
-        <div>
-          <h3>Backend Response</h3>
-          <pre>{JSON.stringify(result, null, 2)}</pre>
+      {result?.object_detection && (
+        <div className="detection-results">
+          <h3>Detection Results</h3>
+
+          <p>
+            Total Objects Detected:{" "}
+            <strong>{result.object_detection.total_objects}</strong>
+          </p>
+
+          {result.object_detection.detections.length > 0 ? (
+            result.object_detection.detections.map((item, index) => (
+              <div key={index} className="detection-item">
+                <h4>{item.object.toUpperCase()}</h4>
+
+                <p>
+                  Confidence: {(item.confidence * 100).toFixed(1)}%
+                </p>
+
+                <p>Position: {item.position}</p>
+              </div>
+            ))
+          ) : (
+            <p>No objects detected.</p>
+          )}
+
+          <p>
+            Inference Time:{" "}
+            {result.object_detection.inference_time_ms} ms
+          </p>
         </div>
       )}
     </div>
